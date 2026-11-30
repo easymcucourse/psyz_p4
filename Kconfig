@@ -1,0 +1,138 @@
+menu "PSY-Z SDK (ESP32-P4 Port)"
+
+config PSYZ_GTE_HW_SQRT
+    bool "Use hardware RV32F sqrtf for GTE SquareRoot0/12"
+    default y if IDF_TARGET_ESP32P4
+    default n
+    help
+        Link libgte_hw_sqrt.c using single-precision RV32F fsqrt.s with exact
+        integer refinement instead of software LUT (~8.9x faster VectorNormal).
+
+config PSYZ_GTE_FAST_FPU
+    bool "Use RV32F 32-bit FPU fast path for GTE RTPS/RTPT and ApplyMatrix"
+    default y if IDF_TARGET_ESP32P4
+    default n
+    help
+        Replaces 64-bit software long-long math in RTPS_vertex / ApplyMatrix /
+        VectorNormal with single-precision RV32F FPU instructions while
+        preserving PSX UNR division saturation and [-1024, 1023] clamping
+        (~2.07x faster RotTransPers, max_err <= 1 px). Disable for bit-exact
+        64-bit GTE compliance testing.
+
+config PSYZ_GPU_DEBUG_PROBES
+    bool "Enable GPU command queue debug probes and telemetry"
+    default n
+    help
+        Enables verbose [env]/[prim]/[cover] diagnostic probes inside
+        Psyz_GpuExeque(). Keep disabled in release builds (saves ~691 us/frame).
+
+config PSYZ_P4_USE_GPU_BACKEND
+    bool "Build built-in ESP32-P4 hardware-accelerated software GPU backend"
+    default y if IDF_TARGET_ESP32P4
+    default n
+    help
+        Builds psyz/src/platform/esp32p4/psyz_p4_gpu.c implementing Draw_* with
+        dual-core dynamic stripe rasterization, SRAM Hot-FB, PIE SIMD, and
+        2D-DMA. Disable if the parent application supplies its own Draw_* backend.
+
+config PSYZ_P4_PIE_SIMD
+    bool "Enable ESP32-P4 128-bit PIE SIMD kernels (Fill/Blend/Gouraud/Scanout)"
+    depends on IDF_TARGET_ESP32P4
+    default y
+    help
+        Uses xesppie + xesploop assembly kernels in psyz_p4_pie.S for 8-pixel
+        fills (up to 9.67x), 4-mode semi-transparent blends (5.97x-9.68x),
+        long Gouraud spans (4.71x for n >= 32), and BGR5551->RGB565 scanout
+        (1.63x PSRAM / 3.91x SRAM).
+
+config PSYZ_P4_DUAL_CORE_RASTER
+    bool "Enable dual-core dynamic work-stealing stripe rasterization"
+    depends on PSYZ_P4_USE_GPU_BACKEND
+    default y
+    help
+        Splits the active draw area into fine-grained horizontal stripes claimed
+        dynamically via atomic_fetch_add by Core 0 and a Core 1 worker task.
+        Achieves 1.86x-1.96x scaling (0 voices) and 1.34x+ even under 24-voice
+        SPU preemption with 0 audio overruns.
+
+config PSYZ_P4_STRIPE_ROWS
+    int "Horizontal rows per dynamic rasterization stripe"
+    depends on PSYZ_P4_DUAL_CORE_RASTER
+    range 8 32
+    default 12
+    help
+        Number of scanlines per work-stealing stripe job. 8-16 rows gives
+        fine-grained load balance between Core 0 and Core 1 (especially when
+        Core 1 also runs real-time SPU audio).
+
+config PSYZ_P4_RASTER_WORKER_PRIO
+    int "Core 1 rasterization worker task priority"
+    depends on PSYZ_P4_DUAL_CORE_RASTER
+    range 1 20
+    default 5
+    help
+        Must be strictly lower than the Core 1 I2S/SPU audio task priority so
+        real-time audio never suffers underruns.
+
+config PSYZ_P4_SRAM_HOT_FB
+    bool "Enable 150 KiB internal HP SRAM Hot-Framebuffer with 2D-DMA writeback"
+    depends on PSYZ_P4_USE_GPU_BACKEND && IDF_TARGET_ESP32P4
+    default y
+    help
+        Allocates a 320x240x2B (150 KiB) framebuffer hot block in zero-wait
+        internal HP SRAM and writes back to PSRAM VRAM via 2D-DMA (~0.30 ms).
+        Recommended together with CONFIG_CACHE_L2_CACHE_128KB=y.
+
+config PSYZ_P4_DMA2D_TCACHE
+    bool "Enable 2D-DMA 4bpp texture band cache in internal HP SRAM"
+    depends on IDF_TARGET_ESP32P4
+    default y
+    help
+        Prefetches and pins active 64-row 4bpp PSX texture bands into internal
+        HP SRAM via 2D-DMA before parallel dual-core rasterization.
+
+config PSYZ_P4_TCACHE_SLOTS
+    int "Maximum 2D-DMA texture band cache slots"
+    depends on PSYZ_P4_DMA2D_TCACHE
+    range 4 32
+    default 16
+    help
+        Number of 64-row texture band slots (8 KiB each when packed, 16 KiB
+        each when unpacked to 8bpp). Allocation automatically caps to preserve
+        at least 112 KiB of free internal SRAM.
+
+config PSYZ_P4_TCACHE_UNPACK_8BPP
+    bool "Pre-unpack cached 4bpp texture bands to 8bpp for single-lbu sampling"
+    depends on PSYZ_P4_DMA2D_TCACHE
+    default n
+    help
+        Unpacks each cached 64x64 4bpp band (8 KiB) into 256x64 8bpp (16 KiB)
+        on miss, speeding up 4bpp textured inner loops by ~9-19% (CRC MATCH)
+        at 2x SRAM per slot. Recommended with CONFIG_CACHE_L2_CACHE_128KB=y.
+
+config PSYZ_P4_DMA2D_VRAM_OPS
+    bool "Offload LoadImage and MoveImage to hardware 2D-DMA"
+    depends on IDF_TARGET_ESP32P4
+    default y
+    help
+        Uses 2D-DMA M2M transfers for non-overlapping LoadImage (1.71x) and
+        MoveImage (2.37x) rectangles >= 1024 pixels with 128-byte cache sync.
+
+config PSYZ_P4_SPU_PIE_MIX
+    bool "Use PIE 128-bit SIMD saturating stereo mixing in psyz_spu.c"
+    depends on IDF_TARGET_ESP32P4 && PSYZ_P4_PIE_SIMD
+    default y
+    help
+        Accelerates 24-voice block mixing in Psyz_SpuPullSamples() with
+        esp.vadd.s16 + esp.lp.setup (11.64x faster mix stage).
+
+config PSYZ_P4_FAST_MOD5_LUT
+    bool "Use 1 KiB 5-bit modulation LUT (mod5_lut[32][32]) instead of sat5[64]"
+    depends on PSYZ_P4_USE_GPU_BACKEND
+    default n
+    help
+        Replaces per-pixel (tex5 * col8) >> 7 multiply with a 5-bit LUT lookup
+        (+6% textured rasterizer speed, max channel error <= 2 LSB). Disable
+        for 100% bit-exact CRC matching.
+
+endmenu

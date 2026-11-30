@@ -1,0 +1,203 @@
+cmake_minimum_required(VERSION 3.10..3.31)
+
+project(psyz)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/strip_file_prefix.cmake)
+
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST OFF CACHE BOOL "" FORCE)
+add_subdirectory(
+        ${CMAKE_CURRENT_SOURCE_DIR}/../external/SDL
+        ${CMAKE_CURRENT_BINARY_DIR}/sdl
+        EXCLUDE_FROM_ALL)
+
+option(GTE_USE_HW_SQRT "Use hardware-accelerated sqrt (C math library)" OFF)
+
+set(PSYZ_SOURCES
+    src/platform/sdl3_log.c
+    src/platform/psyz.c
+    src/psyz/dma.c
+    src/psyz/libapi.c
+    src/psyz/libetc.c
+    src/psyz/libgpu.c
+    ../decomp/src/libcard/card.c
+    ../decomp/src/libcard/init.c
+    ../decomp/src/libgpu/sys.c
+    ../decomp/src/libgpu/ext.c
+    ../decomp/src/libgpu/font.c
+    ../decomp/src/libgpu/otag.c
+    ../decomp/src/libgpu/prim.c
+    ../decomp/src/libgpu/tmd.c
+    ../decomp/src/libgte/sincos.c
+    ../decomp/src/libgte/sqrtbl.c
+    ../decomp/src/libgte/geo_00.c
+    ../decomp/src/libgte/geo_01.c
+    ../decomp/src/libgte/ratan.c
+    src/psyz/libgte.c
+    src/psyz/libgs.c
+    src/psyz/libcd.c
+    ../decomp/src/libcd/iso9660.c
+    ../decomp/src/libcd/sys.c
+    ../decomp/src/libcd/toc.c
+    src/psyz/libcard.c
+    ../decomp/src/libspu/s_cb.c
+    ../decomp/src/libspu/s_crwa.c
+    ../decomp/src/libspu/s_dcb.c
+    ../decomp/src/libspu/s_gtm.c
+    ../decomp/src/libspu/s_gva.c
+    ../decomp/src/libspu/s_i.c
+    ../decomp/src/libspu/s_ih.c
+    ../decomp/src/libspu/s_ini.c
+    ../decomp/src/libspu/s_it.c
+    ../decomp/src/libspu/s_itc.c
+    ../decomp/src/libspu/s_m.c
+    ../decomp/src/libspu/s_m_f.c
+    ../decomp/src/libspu/s_m_init.c
+    ../decomp/src/libspu/s_m_int.c
+    ../decomp/src/libspu/s_m_m.c
+    ../decomp/src/libspu/s_m_util.c
+    ../decomp/src/libspu/s_m_wsa.c
+    ../decomp/src/libspu/s_q.c
+    ../decomp/src/libspu/s_r.c
+    ../decomp/src/libspu/s_rmp.c
+    ../decomp/src/libspu/s_sca.c
+    ../decomp/src/libspu/s_sic.c
+    ../decomp/src/libspu/s_sk.c
+    ../decomp/src/libspu/s_snv.c
+    ../decomp/src/libspu/s_sr.c
+    ../decomp/src/libspu/s_stm.c
+    ../decomp/src/libspu/s_stsa.c
+    ../decomp/src/libspu/s_w.c
+    ../decomp/src/libspu/s_wp.c
+    ../decomp/src/libspu/spu.c
+    ../decomp/src/libspu/sr_gaks.c
+    src/psyz/libspu.c
+    ../decomp/src/libsnd/cres.c
+    ../decomp/src/libsnd/decres.c
+    ../decomp/src/libsnd/pause.c
+    ../decomp/src/libsnd/play.c
+    ../decomp/src/libsnd/playmode.c
+    ../decomp/src/libsnd/replay.c
+    ../decomp/src/libsnd/sscall.c
+    ../decomp/src/libsnd/ssclose.c
+    ../decomp/src/libsnd/sscres.c
+    ../decomp/src/libsnd/ssend.c
+    ../decomp/src/libsnd/ssinit.c
+    ../decomp/src/libsnd/ssinit_c.c
+    ../decomp/src/libsnd/ssinit_h.c
+    ../decomp/src/libsnd/ssloop.c
+    ../decomp/src/libsnd/ssopenp.c
+    ../decomp/src/libsnd/ssplay.c
+    ../decomp/src/libsnd/ssquit.c
+    ../decomp/src/libsnd/sssattr.c
+    ../decomp/src/libsnd/sssmv.c
+    ../decomp/src/libsnd/ssstart.c
+    ../decomp/src/libsnd/ssstop.c
+    ../decomp/src/libsnd/sssv.c
+    ../decomp/src/libsnd/ssvol.c
+    ../decomp/src/libsnd/sstable.c
+    ../decomp/src/libsnd/sstick.c
+    ../decomp/src/libsnd/sstickcb.c
+    ../decomp/src/libsnd/ut_ako.c
+    ../decomp/src/libsnd/ut_autop.c
+    ../decomp/src/libsnd/ut_cadsr.c
+    ../decomp/src/libsnd/ut_key.c
+    ../decomp/src/libsnd/ut_keyv.c
+    ../decomp/src/libsnd/ut_rdel.c
+    ../decomp/src/libsnd/ut_rdep.c
+    ../decomp/src/libsnd/ut_rev.c
+    ../decomp/src/libsnd/ut_roff.c
+    ../decomp/src/libsnd/ut_ron.c
+    ../decomp/src/libsnd/ut_vvol.c
+    ../decomp/src/libsnd/vol.c
+    ../decomp/src/libsnd/vm_aloc2.c
+    ../decomp/src/libsnd/vm_autop.c
+    ../decomp/src/libsnd/vm_doff.c
+    ../decomp/src/libsnd/vm_f.c
+    ../decomp/src/libsnd/vm_g.c
+    ../decomp/src/libsnd/vm_init.c
+    ../decomp/src/libsnd/vm_n2p.c
+    ../decomp/src/libsnd/vm_noff.c
+    ../decomp/src/libsnd/vm_nowof.c
+    ../decomp/src/libsnd/vm_nowon.c
+    ../decomp/src/libsnd/vm_vsu.c
+    ../decomp/src/libsnd/vs_mono.c
+    ../decomp/src/libsnd/vs_srv.c
+    ../decomp/src/libsnd/vs_vab.c
+    ../decomp/src/libsnd/vs_vh.c
+    ../decomp/src/libsnd/vs_vtb.c
+    ../decomp/src/libsnd/vs_vtbp.c
+    ../decomp/src/libsnd/vs_vtc.c
+    src/psyz/libsnd.c
+    src/psyz/libsn.c
+    src/psyz/libpress.c
+)
+
+# Choose sqrt implementation
+if(GTE_USE_HW_SQRT)
+    list(APPEND PSYZ_SOURCES src/psyz/libgte_hw_sqrt.c)
+    message(STATUS "Using hardware-accelerated sqrt (C math library)")
+else()
+    list(APPEND PSYZ_SOURCES src/psyz/libgte_sw_sqrt.c)
+    message(STATUS "Using software sqrt (lookup table)")
+endif()
+
+set(PSYZ_RENDERER_DEFAULT "sdl3_gpu")
+set(PSYZ_RENDERER "${PSYZ_RENDERER_DEFAULT}" CACHE STRING "Rendering backend: sdl3_gpu or sdl3_gl")
+set_property(CACHE PSYZ_RENDERER PROPERTY STRINGS sdl3_gl sdl3_gpu soft)
+if(NOT PSYZ_RENDERER STREQUAL "sdl3_gpu" AND NOT PSYZ_RENDERER STREQUAL "sdl3_gl"
+   AND NOT PSYZ_RENDERER STREQUAL "soft")
+    message(FATAL_ERROR "invalid PSYZ_RENDERER '${PSYZ_RENDERER}', expected sdl3_gpu, sdl3_gl or soft")
+endif()
+message(STATUS "Using the ${PSYZ_RENDERER} rendering backend")
+
+set(PSYZ_LIBS)
+set(PSYZ_INC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    list(APPEND PSYZ_SOURCES src/platform/plat_win.c)
+    list(APPEND PSYZ_SOURCES src/platform/sdl3_audio.c)
+    list(APPEND PSYZ_SOURCES src/psyz/psyz_spu.c)
+    if(PSYZ_RENDERER STREQUAL "sdl3_gl")
+        list(APPEND PSYZ_SOURCES src/platform/sdl3_gl.c)
+        list(APPEND PSYZ_SOURCES src/platform/glad.c)
+        if(MSVC)
+            list(APPEND PSYZ_LIBS sdl3_gl32)
+        else()
+            list(APPEND PSYZ_LIBS -lsdl3_gl32)
+        endif()
+    elseif(PSYZ_RENDERER STREQUAL "soft")
+        list(APPEND PSYZ_SOURCES src/platform/soft_gpu.c)
+    else()
+    list(APPEND PSYZ_SOURCES src/platform/sdl3_gpu.c)
+        list(APPEND PSYZ_INC ${CMAKE_CURRENT_SOURCE_DIR}/../external/SDL/src/video/khronos)
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND PSYZ_SOURCES src/platform/plat_unix.c)
+    list(APPEND PSYZ_SOURCES src/platform/sdl3_audio.c)
+    list(APPEND PSYZ_SOURCES src/psyz/psyz_spu.c)
+    if(PSYZ_RENDERER STREQUAL "sdl3_gl")
+        message(FATAL_ERROR "sdl3_gl renderer is not supported on macOS; use sdl3_gpu")
+    else()
+        list(APPEND PSYZ_SOURCES src/platform/sdl3_gpu.c)
+    endif()
+else()
+    list(APPEND PSYZ_SOURCES src/platform/plat_unix.c)
+    list(APPEND PSYZ_SOURCES src/platform/sdl3_audio.c)
+    list(APPEND PSYZ_SOURCES src/psyz/psyz_spu.c)
+    if(PSYZ_RENDERER STREQUAL "sdl3_gl")
+        list(APPEND PSYZ_SOURCES src/platform/sdl3_gl.c)
+        list(APPEND PSYZ_LIBS -lGL)
+    else()
+        list(APPEND PSYZ_SOURCES src/platform/sdl3_gpu.c)
+    endif()
+endif()
+
+add_library(psyz STATIC ${PSYZ_SOURCES})
+target_compile_definitions(psyz PUBLIC __psyz)
+target_include_directories(psyz PUBLIC ${PSYZ_INC})
+target_link_libraries(psyz PUBLIC SDL3::SDL3 ${PSYZ_LIBS})
+psyz_strip_file_prefix(psyz BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
