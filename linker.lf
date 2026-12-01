@@ -4,5 +4,4 @@
 [mapping:psyz_p4]
 archive: libpsyz_p4.a
 entries:
-    psyz_p4_pie (noflash_text)
     libgte_hw_sqrt (noflash_text)

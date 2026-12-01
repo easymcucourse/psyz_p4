@@ -25,6 +25,14 @@ PSY-Z is designed to be extensible, and support for additional platforms may be 
 
 `psyz_p4` ships as a ready-to-use **ESP-IDF component** (`CMakeLists.txt`, `Kconfig`, `linker.lf`) with a dedicated ESP32-P4 hardware-accelerated platform backend under `psyz/src/platform/esp32p4/`. It is engineered to exploit every ESP32-P4 subsystem — **Dual-Core 400 MHz RV32IMAFC + RV32F FPU + 128-bit PIE SIMD (`xesppie`) + Hardware Zero-Overhead Loops (`xesploop`) + 2D-DMA M2M + Internal HP SRAM** — while keeping full PSY-Q API compatibility and bit-exact CRC verification.
 
+> **Hardware layer split out.** The ESP32-P4 rasteriser, 2D-DMA engine, PIE
+> kernels and SPU mixer now live in the MPL-2.0
+> [`p4-psx-hal`](../p4-psx-hal) component, which contains no PSY-Q headers or
+> decompiled code. `psyz/src/platform/esp32p4/` here is a thin adapter:
+> `psyz_p4_gpu.c` re-encodes `Draw_*` calls as GP0/GP1 words and
+> `psyz_p4_spu.c` forwards the register-level `Psyz_Spu*` interface. Items 4–7
+> below describe that HAL code; its options are `CONFIG_P4HAL_*`.
+
 ### Optimization Summary by Subsystem
 
 #### 1. GTE Geometry & Math (`psyz/src/psyz/libgte.c`, `libgte_hw_sqrt.c`)
@@ -41,7 +49,7 @@ PSY-Z is designed to be extensible, and support for additional platforms may be 
 - **Single-Reciprocal Triangle Setup**: Replaces 15× 64-bit divisions (`__divdi3`) per triangle with a single `inv32` reciprocal and integer multiplies.
 - **RV32-Friendly Inner Loops**: Removes register-pressure-inducing 2× unrolling on RV32, adds a branchless `sat5[64]` texture modulation table, and separates 16-way 4bpp and 4-way 8bpp CLUT caches.
 
-#### 4. ESP32-P4 128-bit PIE SIMD & Hardware Loop Kernels (`psyz/src/platform/esp32p4/psyz_p4_pie.S`)
+#### 4. ESP32-P4 128-bit PIE SIMD & Hardware Loop Kernels (p4-psx-hal `gpu/p4hal_pie.S`)
 Hand-written RV32 `xesppie` + `esp.lp.setup` assembly kernels processing 8× 16-bit elements (128 bits) per cycle-optimized iteration (`CONFIG_PSYZ_P4_PIE_SIMD`):
 - **Opaque Fill (`psyz_pie_fill_u16_aligned`)**: Up to **9.67×** speedup on HP SRAM (`978.4 → 101.2 µs` for `320×240`).
 - **4-Mode Semi-Transparent Flat Blend (`psyz_pie_blend_flat_aligned`)**: Supports all four PSX `abr = 0..3` equations (`(B+F)/2`, `sat(B+F)`, `sat(B-F)`, `sat(B+F/4)`) with **5.97×–9.68×** speedup and 100% bit-exact CRC match.
@@ -49,18 +57,18 @@ Hand-written RV32 `xesppie` + `esp.lp.setup` assembly kernels processing 8× 16-
 - **Display Color Conversion (`psyz_pie_bgr555_to_rgb565_aligned` / `Psyz_P4_ScanoutRgb565`)**: Converts PSX `BGR5551` → display `RGB565` at **1.63×** from PSRAM (`1.63 ms`) and **3.91×** from HP SRAM (`0.68 ms`), 100% CRC match.
 - **SPU Stereo Mixing (`psyz_pie_add_s16_sat_aligned`)**: Saturating 16-bit vector addition (`esp.vadd.s16`) for 24-voice mixing (**11.64×** speedup: `379.4 → 32.6 µs/block`).
 
-#### 5. Dual-Core Dynamic Work-Stealing Rasterization (`psyz/src/platform/esp32p4/psyz_p4_gpu.c`)
+#### 5. Dual-Core Dynamic Work-Stealing Rasterization (p4-psx-hal `gpu/p4hal_gpu.c`)
 - **Dynamic Fine-Grained Stripes (`CONFIG_PSYZ_P4_DUAL_CORE_RASTER`)**: Splits the active draw area into 8–16 row horizontal stripes (default `12`) claimed lock-free via `atomic_fetch_add` across Core 0 and a Core 1 worker task.
 - **Audio-Safe Scheduling**: Runs the Core 1 raster worker at a priority strictly below the real-time SPU/I2S audio task (`CONFIG_PSYZ_P4_RASTER_WORKER_PRIO`), preventing static 50/50 split stalls when Core 1 services 24-voice audio (**1.86×–1.96×** uncontended; **1.34×+** with 0 audio overruns under 24-voice load).
 - **Bit-Exact Stripe Stepping**: Initializes triangle edge/attribute iterators from `miny_full` and steps by `dy_skip` rows so dual-core output matches single-core output bit-for-bit (100% CRC match).
 
-#### 6. Internal HP SRAM Hot-Framebuffer & 2D-DMA Engine (`psyz/src/platform/esp32p4/psyz_p4_dma2d.c`)
+#### 6. Internal HP SRAM Hot-Framebuffer & 2D-DMA Engine (p4-psx-hal `gpu/p4hal_dma2d.c`)
 - **128-Byte Cache-Aligned VRAM**: Aligns the 1 MiB PSX VRAM (`g_RawVram`) in Hex PSRAM to ESP32-P4's 128-byte L2 cache line boundary for zero-fault `esp_cache_msync()` DMA transfers.
 - **150 KiB HP SRAM Hot-Framebuffer (`CONFIG_PSYZ_P4_SRAM_HOT_FB`)**: Renders the active `320×240` draw buffer in zero-wait internal HP SRAM and flushes back to PSRAM VRAM via 2D-DMA in **0.305 ms** (504 MB/s, **4.38×** vs CPU), lifting combined dual-core textured rasterization to **2.12×** over single-core PSRAM.
 - **2D-DMA 4bpp Texture Band Cache (`CONFIG_PSYZ_P4_DMA2D_TCACHE`)**: Prefetches and pins active 64-row 4bpp texture bands into internal HP SRAM (packed 8 KiB, or optional pre-unpacked 8bpp 16 KiB via `CONFIG_PSYZ_P4_TCACHE_UNPACK_8BPP` for single-`lbu` sampling, +9–19% inner-loop speed) with lock-free dual-core pin/unpin and automatic internal-SRAM reserve protection.
 - **Hardware 2D-DMA VRAM Block Ops (`CONFIG_PSYZ_P4_DMA2D_VRAM_OPS`)**: Offloads `LoadImage` (**1.71×**, 174 MB/s) and non-overlapping `MoveImage` (**2.37×**, 174 MB/s) rectangles ≥ 1024 px to 2D-DMA M2M with automatic CPU fallback on overlap.
 
-#### 7. SPU Audio Engine (`psyz/src/psyz/psyz_spu.c`)
+#### 7. SPU Audio Engine (desktop: `psyz/src/psyz/psyz_spu.c`; ESP32-P4: p4-psx-hal `spu/p4hal_spu.c`)
 - **Split SRAM / PSRAM Layout**: Keeps hot 24-voice state (`spu_voices`) in internal DRAM while storing the 512 KiB SPU RAM and CD audio ring in PSRAM (`EXT_RAM_BSS_ATTR`).
 - **Low-Overhead Synthesis**: Replaces ADSR `%` modulo with power-of-2 bitmask `&`, reads non-wrapping ADPCM blocks directly without `memcpy`, and batches voice mixing per block using PIE 128-bit SIMD (`CONFIG_PSYZ_P4_SPU_PIE_MIX`).
 
@@ -91,21 +99,16 @@ Measured on **ESP32-P4 @ 400 MHz** (200 MHz Hex PSRAM, ESP-IDF v5.5, `-O2` perf 
 
 ### ESP-IDF Integration & Kconfig Options
 
-Add `psyz_p4` as a component (via `components/psyz_p4` or `EXTRA_COMPONENT_DIRS`) in your ESP-IDF project targeting `esp32p4`, configure options under `menuconfig -> PSY-Z SDK (ESP32-P4 Port)`, and call `Psyz_P4_GpuInit()` / `Psyz_P4_ScanoutRgb565()` from your display task.
+Add `psyz_p4` as a component (via `components/psyz_p4` or `EXTRA_COMPONENT_DIRS`) in your ESP-IDF project targeting `esp32p4`, add [`p4-psx-hal`](../p4-psx-hal) the same way, configure options under `menuconfig -> PSY-Z SDK (ESP32-P4 Port)` and `menuconfig -> p4-psx-hal`, and call `Psyz_P4_GpuInit()` / `Psyz_P4_ScanoutRgb565()` from your display task.
 
 | Kconfig Option | Default (ESP32-P4) | Description |
 | --- | :---: | --- |
 | `CONFIG_PSYZ_GTE_HW_SQRT` | `y` | RV32F `fsqrt.s` for `SquareRoot0/12` & `VectorNormal` |
 | `CONFIG_PSYZ_GTE_FAST_FPU` | `y` | RV32F 32-bit FPU fast path for `RTPS`/`RTPT`/`ApplyMatrix` |
 | `CONFIG_PSYZ_GPU_DEBUG_PROBES` | `n` | Verbose GPU queue telemetry (keep `n` for release builds) |
-| `CONFIG_PSYZ_P4_USE_GPU_BACKEND` | `y` | Built-in ESP32-P4 GPU backend (`Draw_*`); set `n` if app supplies its own |
-| `CONFIG_PSYZ_P4_PIE_SIMD` | `y` | 128-bit PIE SIMD + `xesploop` kernels (`psyz_p4_pie.S`) |
-| `CONFIG_PSYZ_P4_DUAL_CORE_RASTER` | `y` | Dual-core dynamic work-stealing stripe rasterization (`STRIPE_ROWS=12`, `WORKER_PRIO=5`) |
-| `CONFIG_PSYZ_P4_SRAM_HOT_FB` | `y` | 150 KiB HP SRAM Hot-Framebuffer + 2D-DMA writeback |
-| `CONFIG_PSYZ_P4_DMA2D_TCACHE` | `y` | 2D-DMA 4bpp texture band cache (`TCACHE_SLOTS=16`, optional `TCACHE_UNPACK_8BPP`) |
-| `CONFIG_PSYZ_P4_DMA2D_VRAM_OPS` | `y` | 2D-DMA M2M acceleration for `LoadImage` & `MoveImage` |
-| `CONFIG_PSYZ_P4_SPU_PIE_MIX` | `y` | PIE 128-bit SIMD saturating stereo mix in `psyz_spu.c` |
-| `CONFIG_PSYZ_P4_FAST_MOD5_LUT` | `n` | Optional 1 KiB `mod5_lut[32][32]` (+6% speed, ≤ 2 LSB error; `n` for bit-exact CRC) |
+| `CONFIG_PSYZ_P4_USE_GPU_BACKEND` | `y` | ESP32-P4 `Draw_*` adapter onto p4-psx-hal; set `n` if app supplies its own |
+
+Rasteriser, 2D-DMA, PIE and SPU options moved to p4-psx-hal (`menuconfig -> p4-psx-hal`): `CONFIG_P4HAL_PIE_SIMD`, `CONFIG_P4HAL_DUAL_CORE_RASTER`, `CONFIG_P4HAL_STRIPE_ROWS`, `CONFIG_P4HAL_RASTER_WORKER_PRIO`, `CONFIG_P4HAL_SRAM_HOT_FB`, `CONFIG_P4HAL_DMA2D_TCACHE`, `CONFIG_P4HAL_TCACHE_SLOTS`, `CONFIG_P4HAL_TCACHE_UNPACK_8BPP`, `CONFIG_P4HAL_DMA2D_VRAM_OPS`, `CONFIG_P4HAL_SPU_PIE_MIX`, `CONFIG_P4HAL_FAST_MOD5_LUT`. Add p4-psx-hal to `EXTRA_COMPONENT_DIRS` next to `psyz_p4`. The old `g_RawVram` array is replaced by `Psyz_P4_Vram()`.
 
 Recommended `sdkconfig.defaults` settings for ESP32-P4 (setting L2 Cache to 128 KiB frees an extra 128 KiB of internal HP SRAM for the Hot-Framebuffer, 2D-DMA texture cache, and internal task stacks):
 

@@ -17,7 +17,6 @@ if(ESP_PLATFORM)
         psyz/src/psyz/libsn.c
         psyz/src/psyz/libsnd.c
         psyz/src/psyz/libspu.c
-        psyz/src/psyz/psyz_spu.c
         # Curated matching PSY-Q decomp sources
         decomp/src/libcard/card.c
         decomp/src/libcard/init.c
@@ -74,13 +73,12 @@ if(ESP_PLATFORM)
         list(APPEND PSYZ_CORE_SRCS psyz/src/psyz/libgte_sw_sqrt.c)
     endif()
 
+    # The ESP32-P4 GPU/SPU backends are adapters onto p4-psx-hal (MPL-2.0),
+    # which owns the rasteriser, 2D-DMA, PIE kernels and the SPU mixer.
     set(PSYZ_ESP_SRCS
         psyz/src/platform/esp32p4/psyz_p4_plat.c
-        psyz/src/platform/esp32p4/psyz_p4_dma2d.c
+        psyz/src/platform/esp32p4/psyz_p4_spu.c
     )
-    if(CONFIG_IDF_TARGET_ESP32P4 AND CONFIG_PSYZ_P4_PIE_SIMD)
-        list(APPEND PSYZ_ESP_SRCS psyz/src/platform/esp32p4/psyz_p4_pie.S)
-    endif()
     if(CONFIG_PSYZ_P4_USE_GPU_BACKEND)
         list(APPEND PSYZ_ESP_SRCS psyz/src/platform/esp32p4/psyz_p4_gpu.c)
     endif()
@@ -97,6 +95,7 @@ if(ESP_PLATFORM)
         PRIV_REQUIRES
             esp_timer
             esp_hw_support
+            p4-psx-hal
             esp_mm
             esp_psram
             log
